@@ -19,9 +19,11 @@ class User(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
     username: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    # Name as it appears in a ticket's "Assigned to" field; used for the "Assigned to me" filter.
+    display_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
-    role: Mapped[str] = mapped_column(String(20), default="member", nullable=False)  # admin | reviewer | member
+    role: Mapped[str] = mapped_column(String(20), default="member", nullable=False)  # admin | member
     servicenow_sys_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

@@ -50,6 +50,7 @@ async def retrieve_relevant_chunks(
             top_k=settings.RAG_TOP_K_DENSE,
             category=category,
         )
+        dense_hits = [h for h in dense_hits if h["score"] >= settings.RAG_MIN_SIMILARITY]
     except Exception:
         # Allow BM25 fallback if Ollama embedding service is temporarily unreachable
         dense_hits = []

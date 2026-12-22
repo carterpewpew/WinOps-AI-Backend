@@ -1,6 +1,7 @@
 from pathlib import Path
 from typing import Any
 import chromadb
+from chromadb.config import Settings as ChromaSettings
 
 from app.config import settings
 
@@ -12,7 +13,12 @@ class ChromaVectorStore:
 
     def __init__(self) -> None:
         Path(settings.CHROMA_PERSIST_DIR).mkdir(parents=True, exist_ok=True)
-        self._client = chromadb.PersistentClient(path=settings.CHROMA_PERSIST_DIR)
+        # Telemetry off: this app is meant to run fully locally (and Chroma's posthog client is
+        # incompatible with current posthog releases, which floods the log with errors).
+        self._client = chromadb.PersistentClient(
+            path=settings.CHROMA_PERSIST_DIR,
+            settings=ChromaSettings(anonymized_telemetry=False),
+        )
         self._collection = self._client.get_or_create_collection(
             name=self.COLLECTION_NAME,
             metadata={"hnsw:space": "cosine"},
@@ -90,6 +96,18 @@ class ChromaVectorStore:
                 }
             )
         return hits
+
+    def has_document_version(self, doc_id: str, version: int) -> bool:
+        res = self._collection.get(
+            where={"$and": [{"doc_id": doc_id}, {"version": version}]},
+            limit=1,
+            include=[],
+        )
+        return bool(res.get("ids"))
+
+    def indexed_doc_ids(self) -> set[str]:
+        res = self._collection.get(include=["metadatas"])
+        return {m["doc_id"] for m in res.get("metadatas") or [] if m and "doc_id" in m}
 
     def count(self) -> int:
         return self._collection.count()

@@ -38,7 +38,10 @@ async def stream_chat_completion(messages: list[dict[str, str]]) -> AsyncIterato
             "num_ctx": settings.OLLAMA_NUM_CTX,
         },
     }
-    async with httpx.AsyncClient(base_url=settings.OLLAMA_BASE_URL, timeout=180.0) as client:
+    if settings.OLLAMA_THINK is not None:
+        payload["think"] = settings.OLLAMA_THINK
+    # Large local models can take a while to load and to read a long ticket before the first token.
+    async with httpx.AsyncClient(base_url=settings.OLLAMA_BASE_URL, timeout=httpx.Timeout(600.0, connect=10.0)) as client:
         async with client.stream("POST", "/api/chat", json=payload) as resp:
             resp.raise_for_status()
             async for line in resp.aiter_lines():

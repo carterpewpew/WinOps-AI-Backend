@@ -36,3 +36,27 @@ def test_rrf_combines_dense_and_bm25():
     bm25 = [{"chunk_id": "b", "text": "B", "metadata": {}}, {"chunk_id": "c", "text": "C", "metadata": {}}]
     fused = reciprocal_rank_fusion(dense, bm25)
     assert fused[0]["chunk_id"] == "b"
+
+
+def test_dense_hits_below_min_similarity_are_dropped(monkeypatch):
+    import asyncio
+
+    from app.config import settings
+    from app.rag import retriever
+
+    async def fake_embed_query(q):
+        return [0.0]
+
+    def fake_dense(query_embedding, top_k, category):
+        return [
+            {"chunk_id": "strong", "text": "A", "metadata": {}, "score": 0.9},
+            {"chunk_id": "weak", "text": "B", "metadata": {}, "score": 0.05},
+        ]
+
+    monkeypatch.setattr(retriever, "embed_query", fake_embed_query)
+    monkeypatch.setattr(retriever.vector_store, "query_dense", fake_dense)
+    monkeypatch.setattr(retriever.bm25_index, "query", lambda **kwargs: [])
+    monkeypatch.setattr(settings, "RAG_MIN_SIMILARITY", 0.25)
+
+    hits = asyncio.run(retriever.retrieve_relevant_chunks("anything"))
+    assert [h["chunk_id"] for h in hits] == ["strong"]

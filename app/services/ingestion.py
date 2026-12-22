@@ -67,8 +67,12 @@ async def rebuild_bm25_from_db(db: AsyncSession) -> None:
     bm25_index.rebuild(records)
 
 
-async def index_approved_document(db: AsyncSession, doc: KnowledgeDocument) -> dict[str, Any]:
-    """Chunk, embed via Ollama (when available), upsert to ChromaDB, and refresh BM25."""
+async def index_document_vectors(doc: KnowledgeDocument) -> dict[str, Any]:
+    """Chunk, embed via Ollama and upsert one approved document into ChromaDB.
+
+    Does not touch BM25; callers rebuild it once after indexing. Embedding failures are
+    reported, not raised, so approval still succeeds and BM25 keeps the document searchable.
+    """
     chunks = chunk_markdown(doc.content_markdown)
     chunk_dicts = [{"chunk_index": c.chunk_index, "heading": c.heading, "text": c.text} for c in chunks]
 
@@ -88,12 +92,64 @@ async def index_approved_document(db: AsyncSession, doc: KnowledgeDocument) -> d
         chroma_indexed = True
         doc.indexed_at = datetime.now(timezone.utc)
     except Exception as exc:
-        chroma_error = str(exc)
+        chroma_error = str(exc) or exc.__class__.__name__
+        doc.indexed_at = None
 
-    await rebuild_bm25_from_db(db)
     return {"chunks": len(chunk_dicts), "chroma_indexed": chroma_indexed, "chroma_error": chroma_error}
+
+
+async def index_approved_document(db: AsyncSession, doc: KnowledgeDocument) -> dict[str, Any]:
+    """Index one approved document into ChromaDB, then refresh BM25."""
+    result = await index_document_vectors(doc)
+    await db.flush()
+    await rebuild_bm25_from_db(db)
+    return result
 
 
 async def remove_document_from_index(db: AsyncSession, doc_id: str) -> None:
     vector_store.delete_document(doc_id)
+    await db.flush()
     await rebuild_bm25_from_db(db)
+
+
+async def refresh_indexes(db: AsyncSession) -> dict[str, Any]:
+    """Bring ChromaDB and BM25 in line with the database.
+
+    - Indexes approved documents whose current version is missing from ChromaDB
+      (e.g. Ollama was down when they were approved, or the Chroma folder was wiped).
+    - Removes ChromaDB chunks for documents that are no longer approved.
+    - Rebuilds BM25 from approved documents.
+
+    Stops embedding after the first failure so a down Ollama does not stall startup.
+    """
+    result = await db.execute(select(KnowledgeDocument).where(KnowledgeDocument.status == "approved"))
+    approved = result.scalars().all()
+    approved_ids = {d.id for d in approved}
+
+    removed = 0
+    for stale_id in vector_store.indexed_doc_ids() - approved_ids:
+        vector_store.delete_document(stale_id)
+        removed += 1
+
+    indexed = 0
+    pending = [d for d in approved if not vector_store.has_document_version(d.id, d.version)]
+    error: str | None = None
+    for doc in pending:
+        outcome = await index_document_vectors(doc)
+        if not outcome["chroma_indexed"]:
+            error = outcome["chroma_error"]
+            break
+        indexed += 1
+    for doc in approved:
+        if doc not in pending and doc.indexed_at is None:
+            doc.indexed_at = datetime.now(timezone.utc)
+
+    await db.commit()
+    await rebuild_bm25_from_db(db)
+    return {
+        "approved_docs": len(approved),
+        "newly_indexed": indexed,
+        "still_missing": len(pending) - indexed,
+        "stale_removed": removed,
+        "error": error,
+    }

@@ -27,18 +27,12 @@ def create_access_token(user_id: str, role: str) -> str:
     return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 
 
-async def _get_default_user(db: AsyncSession) -> User:
-    """Return the default active user when requests omit bearer credentials."""
-    result = await db.execute(
-        select(User).where(User.username == "admin", User.is_active.is_(True)).limit(1)
+def _unauthorized(detail: str) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail=detail,
+        headers={"WWW-Authenticate": "Bearer"},
     )
-    user = result.scalar_one_or_none()
-    if not user:
-        result = await db.execute(select(User).where(User.is_active.is_(True)).limit(1))
-        user = result.scalar_one_or_none()
-    if not user:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="No active user configured")
-    return user
 
 
 async def get_current_user(
@@ -46,19 +40,20 @@ async def get_current_user(
     db: AsyncSession = Depends(get_db),
 ) -> User:
     if not credentials:
-        return await _get_default_user(db)
+        raise _unauthorized("Not authenticated")
     try:
         payload = jwt.decode(credentials.credentials, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
-        user_id: str | None = payload.get("sub")
-        if not user_id:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
     except jwt.PyJWTError as exc:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token") from exc
+        raise _unauthorized("Invalid or expired token") from exc
+
+    user_id: str | None = payload.get("sub")
+    if not user_id:
+        raise _unauthorized("Invalid token")
 
     result = await db.execute(select(User).where(User.id == user_id, User.is_active.is_(True)))
     user = result.scalar_one_or_none()
     if not user:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found or inactive")
+        raise _unauthorized("User not found or inactive")
     return user
 
 

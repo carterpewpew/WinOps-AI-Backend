@@ -21,6 +21,7 @@ class UserOut(BaseModel):
     username: str
     email: str
     role: str
+    display_name: str | None = None
 
 
 @router.post("/login")
@@ -36,7 +37,9 @@ async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)):
     return {
         "access_token": token,
         "token_type": "bearer",
-        "user": UserOut(id=user.id, username=user.username, email=user.email, role=user.role),
+        "user": UserOut(
+            id=user.id, username=user.username, email=user.email, role=user.role, display_name=user.display_name
+        ),
     }
 
 
@@ -47,4 +50,5 @@ async def me(current_user: User = Depends(get_current_user)):
         username=current_user.username,
         email=current_user.email,
         role=current_user.role,
+        display_name=current_user.display_name,
     )
